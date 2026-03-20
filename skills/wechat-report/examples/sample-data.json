@@ -1,0 +1,83 @@
+{
+  "title": "自由番茄产品沟通群",
+  "dateRange": "2026.02.18 — 2026.03.20",
+  "reportDesc": "近30天群聊内容深度总结",
+  "stats": {
+    "messages": 180,
+    "days": 30,
+    "members": 9,
+    "topics": 5
+  },
+  "summary": "树熊/自由番茄餐饮团队日常运营群，近 30 天围绕<strong>食材供应调配</strong>、<strong>产品品控检查</strong>、<strong>新品上线</strong>和<strong>门店间协调</strong>展开，重点关注 <strong>315 合规检查</strong>和<strong>财务流程规范化</strong>。",
+  "navItems": [
+    { "id": "supply", "icon": "📦", "label": "食材供应" },
+    { "id": "quality", "icon": "🔍", "label": "品控检查" },
+    { "id": "newprod", "icon": "🆕", "label": "新品上线" },
+    { "id": "finance", "icon": "📋", "label": "财务流程" },
+    { "id": "logistics", "icon": "🚚", "label": "物流配送" }
+  ],
+  "chartData": [
+    {"d":"2/18","v":7},{"d":"2/19","v":6},{"d":"2/20","v":0},{"d":"2/21","v":0},
+    {"d":"2/22","v":10},{"d":"2/23","v":0},{"d":"2/24","v":1},{"d":"2/25","v":14},
+    {"d":"2/26","v":12},{"d":"2/27","v":16},{"d":"2/28","v":10},{"d":"3/1","v":3},
+    {"d":"3/2","v":4},{"d":"3/3","v":2},{"d":"3/4","v":4},{"d":"3/5","v":0},
+    {"d":"3/6","v":0},{"d":"3/7","v":6},{"d":"3/8","v":0},{"d":"3/9","v":5},
+    {"d":"3/10","v":8},{"d":"3/11","v":5},{"d":"3/12","v":0},{"d":"3/13","v":14},
+    {"d":"3/14","v":0},{"d":"3/15","v":7},{"d":"3/16","v":0},{"d":"3/17","v":3},
+    {"d":"3/18","v":0},{"d":"3/19","v":1},{"d":"3/20","v":3}
+  ],
+  "sections": [
+    {
+      "id": "supply",
+      "icon": "📦",
+      "iconBg": "#fef2f2",
+      "title": "食材供应与调配",
+      "count": 4,
+      "highlight": null,
+      "topics": [
+        {
+          "tag": "断货应急",
+          "tagColor": "red",
+          "title": "三角肉断货与替代方案",
+          "contentType": "timeline"
+        },
+        {
+          "tag": "供应问题",
+          "tagColor": "orange",
+          "title": "芒果太生无法使用",
+          "contentType": "paragraph+quote"
+        }
+      ]
+    }
+  ],
+  "todos": [
+    {
+      "text": "三角肉恢复供货",
+      "status": "done",
+      "detail": "3/19 已到货 — 可取消腰芯/翼板临时替代方案"
+    },
+    {
+      "text": "黑胡椒碎规格确认",
+      "status": "pending",
+      "detail": "3/20 到货 — 徐鸿昌反馈\"要的粗黑看错了\"，需核实规格是否正确"
+    }
+  ],
+  "people": [
+    {
+      "name": "丹姐",
+      "initial": "丹",
+      "color": "#dc2626,#b91c1c",
+      "role": "管理 · 统筹",
+      "roleColor": "var(--red)",
+      "desc": "全局调度、品控要求、供应商管理、财务流程推动"
+    },
+    {
+      "name": "金哥",
+      "initial": "金",
+      "color": "#ea580c,#c2410c",
+      "role": "运营 · 协调",
+      "roleColor": "var(--orange)",
+      "desc": "物流配送、现场品控巡检、315 合规提醒"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+# Compiled binaries
+src/scan_keys
+src/found_keys.txt
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+
+# Data & cache (contains sensitive info)
+data/
+*.json.bak
+
+# macOS
+.DS_Store
+._*
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
