@@ -2,7 +2,7 @@
 
 macOS 微信数据查询工具包 — 群消息查询、朋友圈浏览、HTML 报告生成。
 
-搭配 [Claude Code](https://claude.com/claude-code) 使用，可实现 AI 智能总结和分析。
+搭配 AI 编码助手（Claude Code / Codex / OpenClaw）使用，可实现智能总结和分析。
 
 ## 功能一览
 
@@ -94,9 +94,9 @@ wechat sns 1 --all      # 今天朋友圈
 - 密钥仅缓存在本机（`~/.wechat-toolkit/keys_cache.json`）
 - 用户输入已做 SQL 注入防护
 
-## Claude Code Skills
+## AI 平台集成
 
-本项目包含三个 Claude Code 技能，安装后 Claude 可以智能理解你的需求：
+本项目包含三个 AI 技能，安装脚本会自动检测已安装的平台并配置：
 
 | 技能 | 触发方式 | 功能 |
 |------|---------|------|
@@ -104,9 +104,16 @@ wechat sns 1 --all      # 今天朋友圈
 | **wechat-sns** | "看朋友圈"、"朋友圈分析"、"朋友圈报告" | 朋友圈浏览、分析、HTML 报告 |
 | **wechat-report** | "生成报告"、"做成HTML"、"网页版" | 群聊 HTML 可视化报告 |
 
-### 手动安装 Skills
+### 平台兼容性
 
-如果安装脚本没有自动安装（比如后来才装 Claude Code），手动复制即可：
+| 平台 | 自动安装 | 说明 |
+|------|---------|------|
+| **Claude Code** | ✅ | Skills 复制到 `~/.claude/skills/`，开箱即用 |
+| **Codex (OpenAI)** | ✅ | Skills 复制到 `~/.codex/skills/`，格式完全兼容 |
+| **OpenClaw** | ⚠️ 半自动 | 参考文档复制到 `~/.openclaw/wechat-toolkit/`，需手动配置 agent |
+| **其他平台** | 📄 | 参考 `AGENTS.md`（通用 AI 指令文件） |
+
+### Claude Code 手动安装
 
 ```bash
 cp -r skills/wechat-db ~/.claude/skills/
@@ -114,6 +121,34 @@ cp -r skills/wechat-sns ~/.claude/skills/
 cp -r skills/wechat-report ~/.claude/skills/
 cp templates/group-summary.html ~/.claude/skills/wechat-report/templates/
 ```
+
+### Codex 手动安装
+
+```bash
+cp -r skills/wechat-db ~/.codex/skills/
+cp -r skills/wechat-sns ~/.codex/skills/
+cp -r skills/wechat-report ~/.codex/skills/
+cp templates/group-summary.html ~/.codex/skills/wechat-report/templates/
+```
+
+### OpenClaw 配置
+
+OpenClaw 使用 JSON 配置，需手动将 `wechat` 添加到 agent 的工具白名单：
+
+```json
+// ~/.openclaw/openclaw.json → agents.list[] 中找到你的 agent，添加：
+{
+  "tools": {
+    "allow": ["exec", "read", "write", "edit", "glob", "grep"]
+  }
+}
+```
+
+然后在 OpenClaw 对话中，可以直接调用 `wechat` 命令。技能文档在 `~/.openclaw/wechat-toolkit/skills/` 供 AI 参考。
+
+### 其他 AI 平台
+
+项目根目录的 `AGENTS.md` 是一份通用的 AI 指令文件，包含所有命令说明和使用规则。大多数 AI 编码助手都能读取项目根目录的 Markdown 文件作为上下文。
 
 ## 常见问题
 
@@ -148,6 +183,7 @@ wechat config show-wxid  # 确认
 ```
 wechat-toolkit/
 ├── install.sh              # 一键安装脚本
+├── AGENTS.md               # AI 通用指令（Codex/OpenClaw 等平台读取）
 ├── src/
 │   ├── wechat_tool.py      # CLI 入口
 │   ├── wechat_keys.py      # 密钥管理 + SQLCipher 查询

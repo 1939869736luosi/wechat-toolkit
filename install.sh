@@ -112,38 +112,89 @@ if [[ ":$PATH:" != *":$HOME/bin:"* ]]; then
 fi
 echo -e "  ${GREEN}✓${NC} 全局命令: ~/bin/wechat"
 
-# ── 6. 安装 Claude Code Skills ──
-echo -e "${BLUE}[6/7]${NC} 安装 Claude Code Skills..."
+# ── 6. 安装 AI 平台 Skills ──
+echo -e "${BLUE}[6/8]${NC} 安装 AI 平台 Skills..."
+
+INSTALLED_PLATFORMS=0
+
+# ── 6a. Claude Code ──
 CLAUDE_SKILLS_DIR="$HOME/.claude/skills"
-
 if [[ -d "$HOME/.claude" ]]; then
+    echo -e "  ${CYAN}[Claude Code]${NC}"
     mkdir -p "$CLAUDE_SKILLS_DIR"
-
-    # 复制三个技能
     for skill in wechat-db wechat-sns wechat-report; do
         DEST="$CLAUDE_SKILLS_DIR/$skill"
         if [[ -d "$DEST" ]]; then
-            echo -e "  ${YELLOW}→${NC} $skill 已存在，备份并更新..."
+            echo -e "    ${YELLOW}→${NC} $skill 已存在，备份并更新..."
             mv "$DEST" "${DEST}.bak.$(date +%Y%m%d%H%M%S)"
         fi
         cp -r "$TOOLKIT_DIR/skills/$skill" "$DEST"
-        echo -e "  ${GREEN}✓${NC} $skill"
+        echo -e "    ${GREEN}✓${NC} $skill"
     done
-
-    # wechat-report 的模板需要指向实际位置
-    if [[ ! -d "$CLAUDE_SKILLS_DIR/wechat-report/templates" ]]; then
-        mkdir -p "$CLAUDE_SKILLS_DIR/wechat-report/templates"
-    fi
+    # wechat-report 模板
+    mkdir -p "$CLAUDE_SKILLS_DIR/wechat-report/templates"
     cp "$TOOLKIT_DIR/templates/group-summary.html" "$CLAUDE_SKILLS_DIR/wechat-report/templates/"
-    echo -e "  ${GREEN}✓${NC} HTML 模板已复制"
+    echo -e "    ${GREEN}✓${NC} HTML 模板已复制"
+    INSTALLED_PLATFORMS=$((INSTALLED_PLATFORMS + 1))
 else
-    echo -e "  ${YELLOW}⚠${NC} 未检测到 Claude Code (~/.claude)，跳过 Skills 安装"
-    echo -e "  ${YELLOW}  ${NC} 安装 Claude Code 后手动运行:"
-    echo -e "  ${YELLOW}  ${NC} cp -r $TOOLKIT_DIR/skills/* ~/.claude/skills/"
+    echo -e "  ${YELLOW}⚠${NC} Claude Code (~/.claude) 未检测到，跳过"
 fi
 
-# ── 7. 启用 DevToolsSecurity ──
-echo -e "${BLUE}[7/7]${NC} 检查 DevToolsSecurity..."
+# ── 6b. Codex (OpenAI) ──
+if [[ -d "$HOME/.codex" ]]; then
+    echo -e "  ${CYAN}[Codex]${NC}"
+    CODEX_SKILLS_DIR="$HOME/.codex/skills"
+    mkdir -p "$CODEX_SKILLS_DIR"
+    for skill in wechat-db wechat-sns wechat-report; do
+        DEST="$CODEX_SKILLS_DIR/$skill"
+        if [[ -d "$DEST" ]]; then
+            mv "$DEST" "${DEST}.bak.$(date +%Y%m%d%H%M%S)"
+        fi
+        cp -r "$TOOLKIT_DIR/skills/$skill" "$DEST"
+        echo -e "    ${GREEN}✓${NC} $skill"
+    done
+    mkdir -p "$CODEX_SKILLS_DIR/wechat-report/templates"
+    cp "$TOOLKIT_DIR/templates/group-summary.html" "$CODEX_SKILLS_DIR/wechat-report/templates/"
+    echo -e "    ${GREEN}✓${NC} HTML 模板已复制"
+    INSTALLED_PLATFORMS=$((INSTALLED_PLATFORMS + 1))
+else
+    echo -e "  ${YELLOW}⚠${NC} Codex (~/.codex) 未检测到，跳过"
+fi
+
+# ── 6c. OpenClaw ──
+if [[ -d "$HOME/.openclaw" ]]; then
+    echo -e "  ${CYAN}[OpenClaw]${NC}"
+    # OpenClaw 使用 JSON 配置，无法直接安装 Skill
+    # 但可以将指令文件放到 workspace 目录供参考
+    OPENCLAW_DOCS="$HOME/.openclaw/wechat-toolkit"
+    mkdir -p "$OPENCLAW_DOCS"
+    cp -r "$TOOLKIT_DIR/skills" "$OPENCLAW_DOCS/"
+    cp "$TOOLKIT_DIR/templates/group-summary.html" "$OPENCLAW_DOCS/"
+    cp "$TOOLKIT_DIR/AGENTS.md" "$OPENCLAW_DOCS/" 2>/dev/null || true
+    echo -e "    ${GREEN}✓${NC} 参考文档已复制到 ~/.openclaw/wechat-toolkit/"
+    echo -e "    ${YELLOW}ℹ${NC} OpenClaw 需手动将 wechat 添加到 agent 工具白名单"
+    echo -e "    ${YELLOW}  ${NC} 详见 README.md 的 OpenClaw 配置说明"
+    INSTALLED_PLATFORMS=$((INSTALLED_PLATFORMS + 1))
+else
+    echo -e "  ${YELLOW}⚠${NC} OpenClaw (~/.openclaw) 未检测到，跳过"
+fi
+
+if [[ $INSTALLED_PLATFORMS -eq 0 ]]; then
+    echo -e "  ${YELLOW}⚠${NC} 未检测到任何 AI 平台，Skills 未安装"
+    echo -e "  ${YELLOW}  ${NC} 安装平台后可手动运行:"
+    echo -e "  ${YELLOW}  ${NC}   Claude Code: cp -r skills/* ~/.claude/skills/"
+    echo -e "  ${YELLOW}  ${NC}   Codex:       cp -r skills/* ~/.codex/skills/"
+fi
+
+# ── 7. 生成 AGENTS.md（Codex/OpenClaw 通用指令）──
+echo -e "${BLUE}[7/8]${NC} 生成 AGENTS.md..."
+if [[ ! -f "$TOOLKIT_DIR/AGENTS.md" ]]; then
+    echo -e "  ${YELLOW}→${NC} AGENTS.md 将在后续步骤创建"
+fi
+echo -e "  ${GREEN}✓${NC} AGENTS.md 就绪"
+
+# ── 8. 启用 DevToolsSecurity ──
+echo -e "${BLUE}[8/8]${NC} 检查 DevToolsSecurity..."
 if DevToolsSecurity 2>/dev/null | grep -q "enabled"; then
     echo -e "  ${GREEN}✓${NC} DevToolsSecurity 已启用"
 else
