@@ -1,30 +1,94 @@
 #!/bin/bash
 # WeChat DB 健康检查脚本
 
-# 自动检测 toolkit 目录
-TOOLKIT_DIR="$(cd "$(dirname "$0")/../../../src" 2>/dev/null && pwd)"
-if [ -z "$TOOLKIT_DIR" ] || [ ! -d "$TOOLKIT_DIR" ]; then
-    # 回退：尝试从 wechat 命令推断
-    WECHAT_CMD="$(which wechat 2>/dev/null || echo "$HOME/bin/wechat")"
-    if [ -L "$WECHAT_CMD" ]; then
-        TOOLKIT_DIR="$(dirname "$(readlink "$WECHAT_CMD")")"
-    fi
-fi
+PYTHON_BIN="${PYTHON_BIN:-python3}"
 
-# 数据目录：优先 Claude Code，回退到 ~/.wechat-toolkit
-if [ -d "$HOME/.claude/skill-data/wechat-db" ]; then
-    DATA_DIR="$HOME/.claude/skill-data/wechat-db"
-else
-    DATA_DIR="${WECHAT_TOOLKIT_DATA:-$HOME/.wechat-toolkit}"
+resolve_toolkit_src() {
+    local script_src
+    script_src="$(cd "$(dirname "$0")/../../../src" 2>/dev/null && pwd)"
+    if [ -n "$script_src" ] && [ -d "$script_src" ]; then
+        printf '%s\n' "$script_src"
+        return
+    fi
+
+    local wechat_cmd
+    wechat_cmd="$(command -v wechat 2>/dev/null || true)"
+    if [ -z "$wechat_cmd" ] && [ -x "$HOME/bin/wechat" ]; then
+        wechat_cmd="$HOME/bin/wechat"
+    fi
+    if [ -z "$wechat_cmd" ] || [ ! -f "$wechat_cmd" ]; then
+        return
+    fi
+
+    WECHAT_CMD="$wechat_cmd" "$PYTHON_BIN" - <<'PY' 2>/dev/null
+import os
+import re
+
+wechat_cmd = os.environ.get("WECHAT_CMD", "")
+try:
+    text = open(wechat_cmd, encoding="utf-8").read()
+except OSError:
+    text = ""
+match = re.search(r'exec python3 "([^"]+)/wechat_tool\.py"', text)
+if match:
+    print(match.group(1))
+PY
+}
+
+TOOLKIT_DIR="$(resolve_toolkit_src)"
+export WECHAT_TOOLKIT_SRC_DIR="${TOOLKIT_DIR:-}"
+
+DATA_DIR="$($PYTHON_BIN - <<'PY' 2>/dev/null
+import os, sys
+src_dir = os.environ.get("WECHAT_TOOLKIT_SRC_DIR", "")
+if not src_dir:
+    raise SystemExit(1)
+sys.path.insert(0, src_dir)
+import wechat_keys
+print(wechat_keys.DATA_DIR)
+PY
+)"
+if [ -z "$DATA_DIR" ]; then
+    if [ -n "${WECHAT_TOOLKIT_DATA:-}" ]; then
+        DATA_DIR="$WECHAT_TOOLKIT_DATA"
+    elif [ -d "$HOME/.claude/skill-data/wechat-db" ] || [ -d "$HOME/.claude/skill-data" ]; then
+        DATA_DIR="$HOME/.claude/skill-data/wechat-db"
+    elif [ -d "$HOME/.wechat-toolkit" ] || [ -d "$HOME" ]; then
+        DATA_DIR="$HOME/.wechat-toolkit"
+    else
+        DATA_DIR="/tmp/wechat-toolkit"
+    fi
 fi
 
 echo "=== WeChat DB 健康检查 ==="
 echo ""
 
+detect_wechat_pid() {
+    local pid
+    pid="$(pgrep -x WeChat 2>/dev/null | head -1)"
+    if [ -n "$pid" ]; then
+        printf '%s\n' "$pid"
+        return
+    fi
+
+    ps ax -o pid=,command= 2>/dev/null | "$PYTHON_BIN" - <<'PY'
+import re
+import sys
+
+for raw in sys.stdin:
+    line = raw.strip()
+    match = re.match(r"^(\d+)\s+/Applications/WeChat\.app/Contents/MacOS/WeChat(?:\s|$)", line)
+    if match:
+        print(match.group(1))
+        break
+PY
+}
+
 # 1. 微信进程
 echo -n "微信进程:       "
-if pgrep -x WeChat > /dev/null 2>&1; then
-    echo "OK - 运行中 (PID: $(pgrep -x WeChat | head -1))"
+WECHAT_PID="$(detect_wechat_pid)"
+if [ -n "$WECHAT_PID" ]; then
+    echo "OK - 运行中 (PID: $WECHAT_PID)"
 else
     echo "FAIL - 未运行"
 fi
@@ -34,13 +98,17 @@ echo -n "scan_keys:      "
 if [ -n "$TOOLKIT_DIR" ] && [ -x "$TOOLKIT_DIR/scan_keys" ]; then
     echo "OK - 可用 ($TOOLKIT_DIR/scan_keys)"
 else
-    echo "FAIL - 不可用或无执行权限"
+    echo "FAIL - 无法定位完整 toolkit，或 scan_keys 无执行权限"
 fi
 
 # 3. sqlcipher
 echo -n "sqlcipher:      "
 if [ -x /opt/homebrew/opt/sqlcipher/bin/sqlcipher ]; then
-    echo "OK - 已安装"
+    echo "OK - /opt/homebrew/opt/sqlcipher/bin/sqlcipher"
+elif [ -x /usr/local/opt/sqlcipher/bin/sqlcipher ]; then
+    echo "OK - /usr/local/opt/sqlcipher/bin/sqlcipher"
+elif command -v sqlcipher > /dev/null 2>&1; then
+    echo "OK - $(command -v sqlcipher)"
 else
     echo "FAIL - 未安装 (brew install sqlcipher)"
 fi
@@ -68,13 +136,28 @@ fi
 # 6. 配置文件
 echo -n "配置文件:       "
 CONFIG="$DATA_DIR/config.json"
+export WECHAT_TOOLKIT_CONFIG_PATH="$CONFIG"
 if [ -f "$CONFIG" ]; then
-    GROUPS=$(python3 -c "import json; print(len(json.load(open('$CONFIG')).get('important_groups',[])))" 2>/dev/null)
-    WXID=$(python3 -c "import json; print(json.load(open('$CONFIG')).get('wxid',''))" 2>/dev/null)
-    echo "OK - ${GROUPS:-0} 个重要群, wxid=${WXID:-'(自动检测)'}"
+    CONFIG_STATUS=$("$PYTHON_BIN" - <<'PY' 2>/dev/null
+import json, os
+config_path = os.environ["WECHAT_TOOLKIT_CONFIG_PATH"]
+try:
+    data = json.load(open(config_path))
+    groups = len(data.get("important_groups", []))
+    wxid = data.get("wxid", "") or "(自动检测)"
+    print(f"OK - {groups} 个重要群, wxid={wxid}")
+except Exception as exc:
+    print(f"WARN - 配置文件不可读 ({exc})")
+PY
+)
+    echo "${CONFIG_STATUS}"
 else
     echo "WARN - 不存在（首次使用时自动创建）"
 fi
+
+# 6b. 实际数据目录
+echo -n "数据目录:       "
+echo "${DATA_DIR:-未知}"
 
 # 7. DB 目录
 echo -n "DB 目录:        "
@@ -102,6 +185,89 @@ if [ -f "$TABLE_CACHE" ]; then
     echo "OK - ${T_COUNT:-0} 条映射"
 else
     echo "INFO - 无缓存（查询时自动创建）"
+fi
+
+# 10. 核心 DB 可访问性
+echo -n "核心 DB 校验:   "
+CORE_DB_STATUS=$("$PYTHON_BIN" - <<'PY' 2>/dev/null
+import os, sys
+src_dir = os.environ.get("WECHAT_TOOLKIT_SRC_DIR", "")
+if not src_dir:
+    print("WARN - 无法定位完整 toolkit 源码")
+    raise SystemExit(0)
+sys.path.insert(0, src_dir)
+import re
+import wechat_keys
+
+cache = wechat_keys.load_keys_cache()
+db_base = wechat_keys.get_db_base()
+if not db_base or not cache:
+    print("WARN - 缺少可用密钥缓存")
+    raise SystemExit(0)
+
+targets = []
+for rel in ("session/session.db", "contact/contact.db"):
+    if rel in cache:
+        targets.append(rel)
+targets.extend(
+    rel for rel in sorted(cache)
+    if re.match(r"^message/message_\d+\.db$", rel)
+)
+if not targets:
+    print("WARN - 未发现可验证的核心数据库")
+    raise SystemExit(0)
+
+invalid = []
+checked = 0
+for rel in targets:
+    db_path = os.path.join(db_base, rel)
+    key = cache.get(rel, "")
+    if not key or not os.path.exists(db_path) or not wechat_keys.validate_key(db_path, key):
+        invalid.append(rel)
+    checked += 1
+
+if invalid:
+    sample = ", ".join(invalid[:3])
+    suffix = "..." if len(invalid) > 3 else ""
+    print(f"FAIL - 以下缓存无效或缺失: {sample}{suffix}")
+else:
+    print(f"OK - 已验证 {checked} 个核心数据库")
+PY
+)
+if [ -n "$CORE_DB_STATUS" ]; then
+    echo "$CORE_DB_STATUS"
+else
+    echo "WARN - 核心 DB 检查执行失败"
+fi
+
+# 11. 本地最新会话时间
+echo -n "最新会话时间:   "
+LATEST_STATUS=$("$PYTHON_BIN" - <<'PY' 2>/dev/null
+import os, sys
+src_dir = os.environ.get("WECHAT_TOOLKIT_SRC_DIR", "")
+if not src_dir:
+    print("WARN - 无法定位完整 toolkit 源码")
+    raise SystemExit(0)
+sys.path.insert(0, src_dir)
+import wechat_keys
+import wechat_query
+
+cache = wechat_keys.load_keys_cache()
+status = wechat_query.get_local_sync_status(cache) if cache else {}
+latest = status.get("latest_time", "")
+age = status.get("age_minutes", None)
+if latest:
+    age_text = f"{age} 分钟前" if age is not None else "未知"
+    stale = "，可能未同步最新消息" if status.get("is_stale") else ""
+    print(f"OK - {latest}（{age_text}{stale}）")
+else:
+    print("WARN - 无法读取最近会话时间")
+PY
+)
+if [ -n "$LATEST_STATUS" ]; then
+    echo "$LATEST_STATUS"
+else
+    echo "WARN - 最近会话时间检查执行失败"
 fi
 
 echo ""

@@ -8,13 +8,14 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
-from typing import Callable, TypedDict
+from typing import Callable, Optional, TypedDict
 
 from wechat_keys import get_db_base, get_key, sqlcipher_query, sanitize_sql_input, logger
 from wechat_query import resolve_contacts
 
 SNS_DEFAULT_LIMIT = 50
 SNS_SCAN_LIMIT = 5000  # 时间过滤时的最大扫描行数，确保不遗漏
+_SNS_DELIM = "|||DELIM|||"
 
 
 # ─── 数据结构 ─────────────────────────────────────────────
@@ -68,7 +69,7 @@ MEDIA_TYPE_MAP = {
 
 # ─── XML 解析 ──────────────────────────────────────────────
 
-def _parse_sns_xml(xml_str: str) -> SNSMoment | None:
+def _parse_sns_xml(xml_str: str) -> Optional[SNSMoment]:
     """解析朋友圈 XML 内容，提取结构化数据"""
     if not xml_str or not xml_str.strip():
         return None
@@ -205,7 +206,7 @@ def _parse_sns_xml(xml_str: str) -> SNSMoment | None:
     return data
 
 
-def _regex_fallback_parse(xml_str: str) -> SNSMoment | None:
+def _regex_fallback_parse(xml_str: str) -> Optional[SNSMoment]:
     """XML 解析失败时，用正则降级提取关键字段"""
     text_match = re.search(r"<contentDesc>(.*?)</contentDesc>", xml_str, re.DOTALL)
     time_match = re.search(r"<createTime>(\d+)</createTime>", xml_str)
@@ -250,7 +251,7 @@ def _fetch_and_parse_moments(
     cache: dict,
     sql: str,
     limit: int = SNS_DEFAULT_LIMIT,
-    filter_fn: Callable[[SNSMoment], bool] | None = None,
+    filter_fn: Optional[Callable[[SNSMoment], bool]] = None,
     time_boundary: int = 0,
     timeout: int = 30,
 ) -> list[SNSMoment]:
@@ -554,6 +555,7 @@ def get_sns_notifications(
 
     result = sqlcipher_query(
         db_path, key,
+        f".separator '{_SNS_DELIM}'\n"
         f"SELECT datetime(create_time,'unixepoch','localtime'), type, "
         f"from_nickname, to_nickname, content, from_username, feed_id "
         f"FROM SnsMessage_tmp3 "
@@ -565,7 +567,8 @@ def get_sns_notifications(
 
     notifications = []
     for line in result.split("\n"):
-        parts = line.split("|")
+        delimiter = _SNS_DELIM if _SNS_DELIM in line else "|"
+        parts = line.split(delimiter, 6)
         if len(parts) < 4:
             continue
         ntype = parts[1].strip()
@@ -611,6 +614,7 @@ def get_sns_stats(cache: dict, contacts: dict = None) -> dict:
     # 发布最多的用户
     result = sqlcipher_query(
         db_path, key,
+        f".separator '{_SNS_DELIM}'\n"
         f"SELECT user_name, count(*) as cnt FROM SnsTimeLine "
         f"GROUP BY user_name ORDER BY cnt DESC LIMIT 20;",
         timeout=15,
@@ -620,7 +624,8 @@ def get_sns_stats(cache: dict, contacts: dict = None) -> dict:
     if contacts is None:
         contacts = resolve_contacts(cache)
     for line in result.split("\n"):
-        parts = line.split("|")
+        delimiter = _SNS_DELIM if _SNS_DELIM in line else "|"
+        parts = line.split(delimiter, 1)
         if len(parts) >= 2:
             wxid = parts[0].strip()
             cnt = parts[1].strip()

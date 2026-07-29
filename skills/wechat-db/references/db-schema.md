@@ -48,15 +48,27 @@ db_storage/
 ## message_N.db
 
 ### Msg_{md5} 表
-每个会话有一个表，表名 = `Msg_` + `md5(chatroom_id)`
+会话表名 = `Msg_` + `md5(chatroom_id)`，同一个会话可能分散在多个 `message_*.db` 中
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | create_time | INTEGER | 发送时间（Unix） |
-| message_content | TEXT | 消息内容（含发送人前缀） |
+| real_sender_id | INTEGER | 发送人 ID，可通过 Name2Id.rowid 还原 |
+| message_content | TEXT | 消息内容。群聊通常含发送人前缀，私聊通常不含 |
 | type | INTEGER | 消息类型 |
 
 **群消息内容格式**：`wxid_xxx:\n实际消息内容`
+
+### Name2Id 表
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| rowid | INTEGER | 发送人 ID，对应 `real_sender_id` |
+| user_name | TEXT | 实际 wxid / 用户名 |
+
+**私聊 sender 识别**：
+- 当前账号的 `wxid` 可先在 Name2Id 中查到自己的 rowid
+- 再用 `real_sender_id == 我的 rowid` 判断是否为自己发送
+- 对方消息可通过 `real_sender_id -> Name2Id.user_name -> contact` 还原为昵称/备注
 
 ## group.db
 

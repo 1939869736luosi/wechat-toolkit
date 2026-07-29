@@ -5,9 +5,11 @@ CLI 入口，自动管理密钥 + 查询消息 + 群摘要导出
 """
 import os, sys, json
 
-from wechat_keys import ensure_keys
+from wechat_keys import ensure_keys, get_wxid
 from wechat_query import (
-    find_group, list_groups, get_messages, get_recent_sessions,
+    find_group, find_contact, list_groups,
+    get_messages, get_private_messages, get_recent_sessions,
+    get_chat_query_info, get_local_sync_status,
     resolve_contacts, search_messages, MSG_DEFAULT_LIMIT,
 )
 from wechat_config import (
@@ -33,7 +35,8 @@ def print_usage():
   groups                    列出所有群
   groups search <关键词>    搜索群
   msg <群名> [天数] [--limit N]  查看群消息（默认7天，默认2000条）
-  search <关键词>           搜索消息
+  chat <联系人> [天数] [--limit N]  查看私聊消息（默认7天，默认2000条）
+  search <关键词> [--private|--group] [--limit N]  搜索消息
   digest [天数]             重要群简报
   important list            查看重要群列表
   important add <群名> [优先级] [天数]  添加重要群
@@ -47,6 +50,66 @@ def print_usage():
   config                    查看配置
   config set-wxid <wxid>    手动设置微信账号 wxid
   config show-wxid          显示当前 wxid 信息""")
+
+
+def _select_named_match(query: str, matches: list):
+    """通用选择策略：唯一则直接命中，多结果时要求用户细化。"""
+    if not matches:
+        return None, []
+    if len(matches) == 1:
+        return matches[0], []
+
+    exact_username = [item for item in matches if item[0] == query]
+    if len(exact_username) == 1:
+        return exact_username[0], []
+
+    exact_display = [item for item in matches if item[1] == query]
+    if len(exact_display) == 1:
+        return exact_display[0], []
+
+    # 去重后返回候选，避免同一联系人重复刷屏
+    seen = set()
+    candidates = []
+    for username, display_name in matches:
+        key = (username, display_name)
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append((username, display_name))
+    return None, candidates
+
+
+def _select_contact_match(query: str, matches: list):
+    return _select_named_match(query, matches)
+
+
+def _print_ambiguous_match_hint(query: str, candidates: list, kind: str):
+    print(f"找到多个匹配 '{query}' 的{kind}，请用更具体的关键词或直接用 wxid：")
+    for username, display_name in candidates[:10]:
+        print(f"  - {display_name} | {username}")
+
+
+def _print_account_and_sync(cache: dict):
+    wxid = get_wxid()
+    if wxid:
+        print(f"[账号] {wxid}")
+    sync = get_local_sync_status(cache)
+    if sync["latest_time"]:
+        age = sync["age_minutes"]
+        age_text = f"{age} 分钟前" if age is not None else "未知"
+        print(f"[本地最新会话] {sync['latest_time']}（{age_text}）")
+        if sync["is_stale"]:
+            print("[提示] 本地数据库可能还没同步到最新消息，请先打开电脑微信等待同步。")
+
+
+def _print_empty_query_hint(cache: dict, info: dict, days: int):
+    _print_account_and_sync(cache)
+    latest_local = info.get("latest_local_message_time")
+    if info.get("empty_reason") == "no_local_history":
+        print("[提示] 本机数据库里还没有这段会话的本地消息记录。")
+    elif latest_local:
+        print(f"[提示] 本地最后一条该会话消息时间是 {latest_local}，最近 {days} 天没有命中。")
+    print("[提示] 如果你确定最近聊过，这通常是电脑没同步、账号不对，或者时间范围太短。")
 
 
 def main():
@@ -78,12 +141,37 @@ def main():
         print(f"密钥状态: {len(cache)} 个数据库已匹配")
         return
 
+    if cmd == "important":
+        if len(args) < 2:
+            print("用法: wechat important <list|add|remove> [参数]")
+            return
+        subcmd = args[1]
+        if subcmd == "list":
+            config = load_config()
+            for g in config.get("important_groups", []):
+                print(f"[{g.get('priority','normal')}] {g['name']} "
+                      f"({g['chatroom_id']}) - {g.get('summary_days',3)}天")
+            return
+        if subcmd == "remove":
+            if len(args) < 3:
+                print("用法: wechat important remove <群名关键词>")
+                return
+            config = load_config()
+            config["important_groups"] = [
+                g for g in config["important_groups"]
+                if args[2].lower() not in g["name"].lower()
+            ]
+            save_config(config)
+            print("已移除")
+            return
+
     cache = ensure_keys()
     if not cache:
         return
 
     if cmd == "recent":
         limit = int(args[1]) if len(args) > 1 else 20
+        _print_account_and_sync(cache)
         for s in get_recent_sessions(cache, limit):
             print(f"{s['time']} | {s['sender'] or s['username']}: {s['summary']}")
 
@@ -116,11 +204,54 @@ def main():
         if not groups:
             print(f"未找到包含 '{args[1]}' 的群")
             return
-        gid, gname = groups[0]
+        match, candidates = _select_named_match(args[1], groups)
+        if not match:
+            _print_ambiguous_match_hint(args[1], candidates, "群")
+            return
+        gid, gname = match
         contacts = resolve_contacts(cache)
-        msgs = get_messages(cache, gid, days=days, contacts=contacts, limit=limit)
+        info = get_chat_query_info(cache, gid, days=days, contacts=contacts, limit=limit)
+        msgs = info["messages"]
         print(f"=== {gname}（最近{days}天，{len(msgs)}条消息）===")
-        if len(msgs) >= limit:
+        if not msgs:
+            _print_empty_query_hint(cache, info, days)
+        if info.get("truncated"):
+            print(f"[提示] 消息已截断至 {limit} 条，可用 --limit N 调整")
+        for m in msgs:
+            sender = f"【{m['sender']}】" if m["sender"] else ""
+            print(f"[{m['time']}] {sender}{m['content']}")
+
+    elif cmd == "chat":
+        if len(args) < 2:
+            print("用法: wechat chat <联系人关键词> [天数] [--limit N]")
+            return
+        days = 7
+        limit = MSG_DEFAULT_LIMIT
+        i = 2
+        while i < len(args):
+            if args[i] == "--limit" and i + 1 < len(args):
+                limit = int(args[i + 1])
+                i += 2
+            else:
+                days = int(args[i])
+                i += 1
+
+        contacts = resolve_contacts(cache)
+        matches = find_contact(cache, args[1])
+        if not matches:
+            print(f"未找到包含 '{args[1]}' 的联系人")
+            return
+        match, candidates = _select_named_match(args[1], matches)
+        if not match:
+            _print_ambiguous_match_hint(args[1], candidates, "联系人")
+            return
+        chat_id, display_name = match
+        info = get_chat_query_info(cache, chat_id, days=days, contacts=contacts, limit=limit)
+        msgs = info["messages"]
+        print(f"=== {display_name}（最近{days}天，{len(msgs)}条消息）===")
+        if not msgs:
+            _print_empty_query_hint(cache, info, days)
+        if info.get("truncated"):
             print(f"[提示] 消息已截断至 {limit} 条，可用 --limit N 调整")
         for m in msgs:
             sender = f"【{m['sender']}】" if m["sender"] else ""
@@ -131,16 +262,8 @@ def main():
         print(export_digest(cache, days))
 
     elif cmd == "important":
-        if len(args) < 2:
-            print("用法: wechat important <list|add|remove> [参数]")
-            return
         subcmd = args[1]
-        if subcmd == "list":
-            config = load_config()
-            for g in config.get("important_groups", []):
-                print(f"[{g.get('priority','normal')}] {g['name']} "
-                      f"({g['chatroom_id']}) - {g.get('summary_days',3)}天")
-        elif subcmd == "add":
+        if subcmd == "add":
             if len(args) < 3:
                 print("用法: wechat important add <群名关键词> [priority] [days]")
                 return
@@ -148,26 +271,48 @@ def main():
             if not groups:
                 print(f"未找到包含 '{args[2]}' 的群")
                 return
-            gid, gname = groups[0]
+            match, candidates = _select_named_match(args[2], groups)
+            if not match:
+                _print_ambiguous_match_hint(args[2], candidates, "群")
+                return
+            gid, gname = match
             priority = args[3] if len(args) > 3 else "normal"
             days = int(args[4]) if len(args) > 4 else 3
             add_important_group(gname, gid, priority=priority, days=days)
             print(f"已添加重要群: {gname} (优先级:{priority}, 摘要:{days}天)")
-        elif subcmd == "remove":
-            config = load_config()
-            config["important_groups"] = [
-                g for g in config["important_groups"]
-                if args[2].lower() not in g["name"].lower()
-            ]
-            save_config(config)
-            print("已移除")
 
     elif cmd == "search":
         if len(args) < 2:
-            print("用法: wechat search <关键词>")
+            print("用法: wechat search <关键词> [--private|--group] [--limit N]")
             return
-        for line in search_messages(cache, args[1]):
-            print(line)
+        keyword = args[1]
+        scope = "all"
+        limit = 50
+        i = 2
+        while i < len(args):
+            if args[i] == "--private":
+                scope = "private"
+                i += 1
+            elif args[i] == "--group":
+                scope = "group"
+                i += 1
+            elif args[i] == "--limit" and i + 1 < len(args):
+                limit = int(args[i + 1])
+                i += 2
+            else:
+                print(f"未知参数: {args[i]}")
+                return
+        contacts = resolve_contacts(cache)
+        results = search_messages(cache, keyword, contacts=contacts, scope=scope, limit=limit)
+        scope_name = {"all": "全库", "private": "私聊", "group": "群聊"}[scope]
+        print(f"=== 搜索结果：{scope_name}，关键词“{keyword}”，{len(results)}条 ===")
+        if not results:
+            _print_account_and_sync(cache)
+            print("[提示] 没搜到结果不一定代表没有，可能是电脑库没同步、关键词范围太窄，或消息不在当前账号。")
+            return
+        for item in results:
+            sender = f"【{item['sender']}】" if item["sender"] else ""
+            print(f"[{item['time']}] ({item['chat_name']}) {sender}{item['content']}")
 
     elif cmd == "sns":
         _handle_sns(args[1:], cache)
@@ -191,8 +336,17 @@ def _handle_sns(args: list, cache: dict):
             print("用法: wechat sns user <昵称/备注> [天数]")
             return
         days = int(args[2]) if len(args) > 2 else 30
+        matches = find_contact(cache, args[1])
+        if matches:
+            match, candidates = _select_named_match(args[1], matches)
+            if not match:
+                _print_ambiguous_match_hint(args[1], candidates, "联系人")
+                return
+            user_pattern = match[0]
+        else:
+            user_pattern = args[1]
         name, moments = get_user_moments(
-            cache, args[1], days=days, contacts=contacts
+            cache, user_pattern, days=days, contacts=contacts
         )
         if not moments:
             print(f"未找到 '{args[1]}' 的朋友圈动态")

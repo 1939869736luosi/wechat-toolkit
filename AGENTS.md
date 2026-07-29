@@ -5,7 +5,7 @@
 
 ## 可用工具
 
-本项目提供 `wechat` CLI 命令，可查询 macOS 微信的群消息和朋友圈数据。
+本项目提供 `wechat` CLI 命令，可查询 macOS 微信的群消息、私聊消息和朋友圈数据。
 
 ### 群消息相关
 
@@ -15,7 +15,11 @@ wechat groups              # 所有群列表
 wechat groups search "关键词" # 搜索群
 wechat msg "群名" 7        # 查看群最近7天消息（模糊匹配群名）
 wechat msg "群名" 30 --limit 5000  # 大群查询
-wechat search "关键词"     # 全库消息搜索
+wechat chat "联系人" 7     # 查看某个联系人最近7天私聊
+wechat chat "联系人" 30 --limit 5000  # 私聊长时间范围查询
+wechat search "关键词" --private  # 只搜私聊
+wechat search "关键词" --group    # 只搜群聊
+wechat search "关键词"            # 搜全部消息
 wechat digest              # 重要群消息摘要
 wechat important list      # 查看重要群列表
 wechat important add "群名" high 7  # 添加重要群
@@ -67,6 +71,25 @@ wechat config show-wxid    # 查看当前 wxid
 4. 重要链接/资源
 5. 关键人物发言
 
+### 私聊总结格式
+
+1. 一句话摘要
+2. 双方主要关注点
+3. 明确的行动项/承诺
+4. 值得跟进的问题
+
+### 私聊联系人选择
+
+- `wechat chat` 命中多个联系人时，不要默认取第一个
+- 直接向用户展示候选昵称和 `wxid`
+- 优先建议用户用更具体的关键词，或直接传 `wxid`
+
+### 数据新鲜度
+
+- `wechat recent` 顶部会显示本地最新会话时间
+- 如果查询结果为 0 条，要提醒用户这可能是电脑微信没同步、账号不对，或时间范围太短
+- 不要把“没搜到”直接等同于“没有”
+
 ### HTML 报告
 
 生成 HTML 报告时必须包含：
@@ -86,6 +109,6 @@ wechat config show-wxid    # 查看当前 wxid
 ## 详细文档
 
 更多细节参见 `skills/` 目录下的技能文档：
-- `skills/wechat-db/SKILL.md` — 群消息查询完整指南
+- `skills/wechat-db/SKILL.md` — 群消息/私聊查询完整指南
 - `skills/wechat-sns/SKILL.md` — 朋友圈查询完整指南
 - `skills/wechat-report/SKILL.md` — HTML 报告生成指南

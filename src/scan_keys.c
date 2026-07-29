@@ -10,13 +10,12 @@
 #include <ctype.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
-#include <libgen.h>
-
 #define MAX_KEYS 64
 #define KEY_HEX_LEN 96
 
 static char found_keys[MAX_KEYS][KEY_HEX_LEN + 1];
 static int num_keys = 0;
+static int dump_keys = 0;
 
 static int is_duplicate(const char *key) {
     for (int i = 0; i < num_keys; i++) {
@@ -57,21 +56,26 @@ static void scan_buffer(const unsigned char *buf, size_t len, mach_vm_address_t 
         if (!is_duplicate(key) && num_keys < MAX_KEYS) {
             strcpy(found_keys[num_keys], key);
             num_keys++;
-            printf("[+] KEY @ 0x%llx: x'%.16s...%s'\n",
-                   base_addr + i, key, key + KEY_HEX_LEN - 8);
+            printf("[+] Candidate key @ 0x%llx\n", base_addr + i);
         }
     }
 }
 
 int main(int argc, char *argv[]) {
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s <WeChat PID>\n", argv[0]);
+    int pid_arg_index = 1;
+    if (argc == 3 && strcmp(argv[1], "--dump-keys") == 0) {
+        dump_keys = 1;
+        pid_arg_index = 2;
+    }
+
+    if (argc != 2 && argc != 3) {
+        fprintf(stderr, "Usage: %s [--dump-keys] <WeChat PID>\n", argv[0]);
         return 1;
     }
 
-    pid_t pid = atoi(argv[1]);
+    pid_t pid = atoi(argv[pid_arg_index]);
     if (pid <= 0) {
-        fprintf(stderr, "[!] Invalid PID: %s\n", argv[1]);
+        fprintf(stderr, "[!] Invalid PID: %s\n", argv[pid_arg_index]);
         return 1;
     }
 
@@ -143,28 +147,11 @@ int main(int argc, char *argv[]) {
            regions_scanned, total_bytes / (1024.0 * 1024.0));
     printf("[*] Found %d candidate keys\n\n", num_keys);
 
-    // Output keys to file next to binary
     if (num_keys > 0) {
-        // Write found_keys.txt in the same directory as the binary
-        char exe_path[1024];
-        uint32_t path_size = sizeof(exe_path);
-        char out_path[1100];
-
-        if (_NSGetExecutablePath(exe_path, &path_size) == 0) {
-            char *dir = dirname(exe_path);
-            snprintf(out_path, sizeof(out_path), "%s/found_keys.txt", dir);
-        } else {
-            snprintf(out_path, sizeof(out_path), "found_keys.txt");
-        }
-
-        FILE *fp = fopen(out_path, "w");
-        for (int i = 0; i < num_keys; i++) {
-            printf("  [%d] %s\n", i + 1, found_keys[i]);
-            if (fp) fprintf(fp, "%s\n", found_keys[i]);
-        }
-        if (fp) {
-            fclose(fp);
-            printf("\n[+] Keys saved to: %s\n", out_path);
+        if (dump_keys) {
+            for (int i = 0; i < num_keys; i++) {
+                printf("KEY:%s\n", found_keys[i]);
+            }
         }
     } else {
         printf("[!] No keys found. Possible reasons:\n");

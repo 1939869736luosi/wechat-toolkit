@@ -3,18 +3,18 @@
 WeChat DB - 配置管理模块
 配置读写、重要群管理、简报导出、WXID 设置
 """
-import json, os
+import os
 
-from wechat_keys import CONFIG_FILE, DATA_DIR, detect_wxid, logger
+from wechat_keys import (
+    CONFIG_FILE, DATA_DIR, detect_wxid, logger,
+    _load_json_file, _save_json_atomic,
+)
 from wechat_query import resolve_contacts, get_messages
 
 
 # ─── 配置读写 ────────────────────────────────────────────────
 
 def load_config() -> dict:
-    if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE) as f:
-            return json.load(f)
     default = {
         "wxid": "",
         "important_groups": [],
@@ -23,13 +23,14 @@ def load_config() -> dict:
             "filter_system_messages": True
         }
     }
+    if os.path.exists(CONFIG_FILE):
+        return _load_json_file(CONFIG_FILE, default)
     save_config(default)
     return default
 
 
 def save_config(config: dict):
-    with open(CONFIG_FILE, "w") as f:
-        json.dump(config, f, indent=2, ensure_ascii=False)
+    _save_json_atomic(CONFIG_FILE, config)
 
 
 # ─── WXID 管理 ──────────────────────────────────────────────
@@ -51,6 +52,7 @@ def show_wxid():
         print(f"配置 wxid: {configured}")
     if detected:
         print(f"检测 wxid: {detected}")
+    print(f"数据目录: {DATA_DIR}")
     if not configured and not detected:
         print("未找到 wxid，请手动设置: wechat config set-wxid <wxid>")
 

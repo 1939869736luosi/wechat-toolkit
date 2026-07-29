@@ -186,12 +186,13 @@ if [[ $INSTALLED_PLATFORMS -eq 0 ]]; then
     echo -e "  ${YELLOW}  ${NC}   Codex:       cp -r skills/* ~/.codex/skills/"
 fi
 
-# ── 7. 生成 AGENTS.md（Codex/OpenClaw 通用指令）──
-echo -e "${BLUE}[7/8]${NC} 生成 AGENTS.md..."
+# ── 7. 检查 AGENTS.md（Codex/OpenClaw 通用指令）──
+echo -e "${BLUE}[7/8]${NC} 检查 AGENTS.md..."
 if [[ ! -f "$TOOLKIT_DIR/AGENTS.md" ]]; then
-    echo -e "  ${YELLOW}→${NC} AGENTS.md 将在后续步骤创建"
+    echo -e "  ${YELLOW}→${NC} 未找到 AGENTS.md"
+else
+    echo -e "  ${GREEN}✓${NC} AGENTS.md 已存在"
 fi
-echo -e "  ${GREEN}✓${NC} AGENTS.md 就绪"
 
 # ── 8. 启用 DevToolsSecurity ──
 echo -e "${BLUE}[8/8]${NC} 检查 DevToolsSecurity..."

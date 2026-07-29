@@ -1,8 +1,8 @@
 # WeChat Toolkit
 
-macOS 微信数据查询工具包 — 群消息查询、朋友圈浏览、HTML 报告生成。
+macOS 微信数据查询工具包 — 群消息查询、私聊查询、朋友圈浏览、HTML 报告生成。
 
-搭配 AI 编码助手（Claude Code / Codex / OpenClaw）使用，可实现智能总结和分析。
+搭配 AI 编码助手（Claude Code / Codex / OpenClaw）使用，可实现智能总结和分析，也可配合模板生成 HTML 报告。
 
 ## 功能一览
 
@@ -10,8 +10,9 @@ macOS 微信数据查询工具包 — 群消息查询、朋友圈浏览、HTML �
 |------|------|------|
 | 查看最近会话 | `wechat recent` | 最近 20 个会话 |
 | 群消息查询 | `wechat msg "群名" 7` | 查看群最近 7 天消息 |
-| 消息搜索 | `wechat search "关键词"` | 全库关键词搜索 |
-| 重要群简报 | `wechat digest` | 所有重要群消息摘要 |
+| 私聊查询 | `wechat chat "联系人" 7` | 查看和某个联系人的最近聊天 |
+| 消息搜索 | `wechat search "关键词" [--private|--group]` | 按范围搜索消息 |
+| 重要群简报 | `wechat digest` | 导出所有重要群消息，供 AI 总结 |
 | 朋友圈浏览 | `wechat sns 1 --all` | 今天全部朋友圈动态 |
 | 朋友圈搜索 | `wechat sns search "AI"` | 搜索朋友圈文案 |
 | 查看某人动态 | `wechat sns user "昵称"` | 某人最近 30 天朋友圈 |
@@ -60,6 +61,7 @@ wechat keys
 # 4. 开始使用
 wechat recent           # 最近会话
 wechat msg "群名" 7     # 群消息
+wechat chat "联系人" 7  # 私聊消息
 wechat sns 1 --all      # 今天朋友圈
 ```
 
@@ -78,7 +80,7 @@ wechat sns 1 --all      # 今天朋友圈
                   ↓
 ┌──────────────────┬──────────────────────┐
 │  wechat_query.py │  wechat_sns.py       │
-│  群消息/联系人    │  朋友圈/XML解析      │
+│  群聊/私聊/联系人 │  朋友圈/XML解析      │
 └──────────────────┴──────────────────────┘
                   ↓
 ┌─────────────────────────────────────────┐
@@ -91,7 +93,7 @@ wechat sns 1 --all      # 今天朋友圈
 
 **安全说明**：
 - 所有数据查询在本地完成，不上传任何数据
-- 密钥仅缓存在本机（`~/.wechat-toolkit/keys_cache.json`）
+- 密钥仅缓存在本机（默认 `~/.wechat-toolkit/`，也可能落到 `WECHAT_TOOLKIT_DATA` 或 Claude skill-data 目录）
 - 用户输入已做 SQL 注入防护
 
 ## AI 平台集成
@@ -100,9 +102,9 @@ wechat sns 1 --all      # 今天朋友圈
 
 | 技能 | 触发方式 | 功能 |
 |------|---------|------|
-| **wechat-db** | "查微信群"、"总结群聊"、"群消息" | 群消息查询和 AI 摘要 |
-| **wechat-sns** | "看朋友圈"、"朋友圈分析"、"朋友圈报告" | 朋友圈浏览、分析、HTML 报告 |
-| **wechat-report** | "生成报告"、"做成HTML"、"网页版" | 群聊 HTML 可视化报告 |
+| **wechat-db** | "查微信群"、"查私聊"、"总结对话" | 群消息/私聊查询，导出给 AI 总结 |
+| **wechat-sns** | "看朋友圈"、"朋友圈分析"、"朋友圈报告" | 朋友圈浏览、分析，配合 AI 生成报告 |
+| **wechat-report** | "生成报告"、"做成HTML"、"网页版" | 用模板生成群聊 HTML 报告 |
 
 ### 平台兼容性
 
@@ -122,6 +124,8 @@ cp -r skills/wechat-report ~/.claude/skills/
 cp templates/group-summary.html ~/.claude/skills/wechat-report/templates/
 ```
 
+这些文件只负责给 AI 提供说明和模板。实际查询、密钥提取、健康检查仍依赖完整 toolkit 仓库和全局 `wechat` 命令。
+
 ### Codex 手动安装
 
 ```bash
@@ -130,6 +134,8 @@ cp -r skills/wechat-sns ~/.codex/skills/
 cp -r skills/wechat-report ~/.codex/skills/
 cp templates/group-summary.html ~/.codex/skills/wechat-report/templates/
 ```
+
+这些文件只负责给 AI 提供说明和模板。实际查询、密钥提取、健康检查仍依赖完整 toolkit 仓库和全局 `wechat` 命令。
 
 ### OpenClaw 配置
 
@@ -178,6 +184,26 @@ wechat config show-wxid  # 确认
 ### Q: 查询很慢
 首次使用需要配对所有数据库密钥（约 1-2 分钟），后续查询会使用缓存。
 
+### Q: 怎么跑健康检查？
+在仓库根目录运行：
+```bash
+bash skills/wechat-db/scripts/health_check.sh
+```
+这项检查依赖完整 toolkit 仓库或已安装好的全局 `wechat` 命令，不是单独复制 skill 文件夹就能独立运行。
+
+### Q: 手机上有消息，电脑里查不到？
+先看 `wechat recent` 顶部显示的“本地最新会话时间”。如果已经落后当前时间较久，通常是电脑微信还没同步完成。
+
+### Q: `wechat chat` 命中多个联系人怎么办？
+工具会列出候选联系人。用更具体的备注/昵称重试，或者直接传入 `wxid`。
+
+### Q: 实际数据目录在哪？
+优先顺序是：
+- `WECHAT_TOOLKIT_DATA`
+- `~/.claude/skill-data/wechat-db`
+- `~/.wechat-toolkit`
+- 如果前面目录都不可写，会临时回退到 `/tmp/wechat-toolkit`
+
 ## 项目结构
 
 ```
@@ -187,7 +213,7 @@ wechat-toolkit/
 ├── src/
 │   ├── wechat_tool.py      # CLI 入口
 │   ├── wechat_keys.py      # 密钥管理 + SQLCipher 查询
-│   ├── wechat_query.py     # 群消息查询
+│   ├── wechat_query.py     # 群聊/私聊查询
 │   ├── wechat_config.py    # 配置管理
 │   ├── wechat_sns.py       # 朋友圈查询
 │   ├── scan_keys.c         # 内存密钥扫描（C/Mach API）

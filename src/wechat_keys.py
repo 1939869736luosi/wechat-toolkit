@@ -3,7 +3,7 @@
 WeChat Toolkit - 密钥管理模块
 密钥提取、验证、缓存、sqlcipher 查询
 """
-import subprocess, json, os, sys, glob, time, re, threading, logging
+import subprocess, json, os, sys, glob, time, re, threading, logging, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 # ─── 常量 ────────────────────────────────────────────────────
@@ -22,10 +22,31 @@ SQLCIPHER = next((p for p in _BREW_PATHS if os.path.exists(p)), "sqlcipher")
 SCAN_BIN = os.path.join(_SRC_DIR, "scan_keys")
 FOUND_KEYS = os.path.join(_SRC_DIR, "found_keys.txt")
 
-# 数据目录：优先 Claude Code skill-data，回退到 ~/.wechat-toolkit/
+# 数据目录：优先环境变量，其次 Claude Code skill-data，最后回退到 ~/.wechat-toolkit/
+_ENV_DATA = os.environ.get("WECHAT_TOOLKIT_DATA", "").strip()
 _CLAUDE_DATA = os.path.expanduser("~/.claude/skill-data/wechat-db")
 _FALLBACK_DATA = os.path.expanduser("~/.wechat-toolkit")
-DATA_DIR = _CLAUDE_DATA if os.path.exists(os.path.dirname(_CLAUDE_DATA)) else _FALLBACK_DATA
+_WXID_CACHE = None
+_LOGGED_AUTO_WXID = False
+
+
+def _pick_data_dir() -> str:
+    candidates = []
+    if _ENV_DATA:
+        candidates.append(os.path.expanduser(_ENV_DATA))
+    if os.path.exists(_CLAUDE_DATA) or os.path.exists(os.path.dirname(_CLAUDE_DATA)):
+        candidates.append(_CLAUDE_DATA)
+    candidates.append(_FALLBACK_DATA)
+
+    for candidate in candidates:
+        expanded = os.path.expanduser(candidate)
+        probe = expanded if os.path.exists(expanded) else os.path.dirname(expanded)
+        if probe and os.path.exists(probe) and os.access(probe, os.W_OK):
+            return expanded
+    return os.path.join(tempfile.gettempdir(), "wechat-toolkit")
+
+
+DATA_DIR = _pick_data_dir()
 
 KEYS_CACHE = os.path.join(DATA_DIR, "keys_cache.json")
 CONFIG_FILE = os.path.join(DATA_DIR, "config.json")
@@ -38,10 +59,15 @@ os.makedirs(DATA_DIR, exist_ok=True)
 
 logger = logging.getLogger("wechat-db")
 logger.setLevel(logging.INFO)
+logger.propagate = False
+logger.handlers.clear()
 
-_fh = logging.FileHandler(LOG_FILE, encoding="utf-8")
-_fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
-logger.addHandler(_fh)
+try:
+    _fh = logging.FileHandler(LOG_FILE, encoding="utf-8")
+    _fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+    logger.addHandler(_fh)
+except OSError:
+    pass
 
 _sh = logging.StreamHandler(sys.stderr)
 _sh.setFormatter(logging.Formatter("[%(levelname)s] %(message)s"))
@@ -56,6 +82,34 @@ def sanitize_sql_input(value: str) -> str:
     value = value.replace(";", "").replace("--", "")
     value = value.replace("/*", "").replace("*/", "")
     return value
+
+
+def _load_json_file(path: str, default):
+    if not os.path.exists(path):
+        return default
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        logger.warning(f"读取 JSON 失败，已忽略损坏文件: {path} ({exc})")
+        return default
+
+
+def _save_json_atomic(path: str, payload):
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    fd, temp_path = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        os.replace(temp_path, path)
+        os.chmod(path, 0o600)
+    except Exception:
+        try:
+            os.remove(temp_path)
+        except OSError:
+            pass
+        raise
 
 
 # ─── WXID 检测 ───────────────────────────────────────────────
@@ -77,18 +131,34 @@ def detect_wxid() -> str:
     return wxid_dirs[0]
 
 
+def normalize_account_id(account_id: str) -> str:
+    """清理账号目录名，用于 Name2Id 查询"""
+    trimmed = (account_id or "").strip()
+    if not trimmed:
+        return ""
+    if trimmed.lower().startswith("wxid_"):
+        match = re.match(r"^(wxid_[a-zA-Z0-9]+)", trimmed, re.IGNORECASE)
+        return match.group(1) if match else trimmed
+    suffix_match = re.match(r"^(.+)_([a-zA-Z0-9]{4})$", trimmed)
+    return suffix_match.group(1) if suffix_match else trimmed
+
+
 def get_wxid() -> str:
     """获取 wxid：优先配置文件，其次自动检测"""
-    if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE) as f:
-            config = json.load(f)
-        wxid = config.get("wxid", "")
-        if wxid:
-            return wxid
-    wxid = detect_wxid()
+    global _WXID_CACHE, _LOGGED_AUTO_WXID
+    if _WXID_CACHE is not None:
+        return _WXID_CACHE
+    config = _load_json_file(CONFIG_FILE, {})
+    wxid = config.get("wxid", "") if isinstance(config, dict) else ""
     if wxid:
+        _WXID_CACHE = wxid
+        return _WXID_CACHE
+    wxid = detect_wxid()
+    if wxid and not _LOGGED_AUTO_WXID:
         logger.info(f"自动检测到 wxid: {wxid}")
-    return wxid
+        _LOGGED_AUTO_WXID = True
+    _WXID_CACHE = wxid
+    return _WXID_CACHE
 
 
 def get_db_base() -> str:
@@ -106,29 +176,21 @@ def get_db_base() -> str:
 # ─── 密钥缓存 ───────────────────────────────────────────────
 
 def load_keys_cache() -> dict:
-    if os.path.exists(KEYS_CACHE):
-        with open(KEYS_CACHE) as f:
-            return json.load(f)
-    return {}
+    return _load_json_file(KEYS_CACHE, {})
 
 
 def save_keys_cache(cache: dict):
-    with open(KEYS_CACHE, "w") as f:
-        json.dump(cache, f, indent=2, ensure_ascii=False)
+    _save_json_atomic(KEYS_CACHE, cache)
 
 
 # ─── 表映射缓存 ─────────────────────────────────────────────
 
 def load_table_map() -> dict:
-    if os.path.exists(TABLE_MAP_CACHE):
-        with open(TABLE_MAP_CACHE) as f:
-            return json.load(f)
-    return {}
+    return _load_json_file(TABLE_MAP_CACHE, {})
 
 
 def save_table_map(table_map: dict):
-    with open(TABLE_MAP_CACHE, "w") as f:
-        json.dump(table_map, f, indent=2)
+    _save_json_atomic(TABLE_MAP_CACHE, table_map)
 
 
 def clear_table_map():
@@ -165,27 +227,85 @@ def sqlcipher_query(db_path: str, key: str, sql: str, timeout: int = 10) -> str:
 
 
 def validate_key(db_path: str, key: str) -> bool:
-    result = sqlcipher_query(db_path, key, "SELECT count(*) FROM sqlite_master;")
-    return any(line.strip().isdigit() for line in result.split("\n") if line.strip())
+    for attempt in range(2):
+        result = sqlcipher_query(db_path, key, "SELECT count(*) FROM sqlite_master;")
+        if any(line.strip().isdigit() for line in result.split("\n") if line.strip()):
+            return True
+        if attempt == 0:
+            time.sleep(0.2)
+    return False
 
 
 # ─── 密钥提取与配对 ─────────────────────────────────────────
+
+def _detect_wechat_pid() -> str:
+    try:
+        pid = subprocess.run(["pgrep", "-x", "WeChat"], capture_output=True, text=True)
+        pids = [item.strip() for item in pid.stdout.splitlines() if item.strip()]
+        if pids:
+            return pids[0]
+    except OSError:
+        pass
+
+    try:
+        fallback = subprocess.run(
+            ["ps", "ax", "-o", "pid=,command="],
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return ""
+
+    for line in fallback.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        match = re.match(
+            r"^(\d+)\s+/Applications/WeChat\.app/Contents/MacOS/WeChat(?:\s|$)",
+            line,
+        )
+        if match:
+            return match.group(1)
+    return ""
+
 
 def extract_keys() -> list:
     """运行 scan_keys 提取内存中的密钥"""
     if not os.path.exists(SCAN_BIN):
         logger.error(f"scan_keys 不存在: {SCAN_BIN}，请先运行 install.sh 编译")
         return []
-    pid = subprocess.run(["pgrep", "-x", "WeChat"], capture_output=True, text=True)
-    pids = pid.stdout.strip().split("\n")
-    if not pids or not pids[0]:
+    pid = _detect_wechat_pid()
+    if not pid:
         logger.error("微信未运行")
         return []
-    r = subprocess.run([SCAN_BIN, pids[0]], capture_output=True, text=True, timeout=120)
     if os.path.exists(FOUND_KEYS):
-        with open(FOUND_KEYS) as f:
-            return [l.strip() for l in f if l.strip()]
-    return []
+        try:
+            os.remove(FOUND_KEYS)
+        except OSError:
+            pass
+    result = subprocess.run(
+        [SCAN_BIN, "--dump-keys", pid],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if result.returncode != 0:
+        error_text = (result.stderr or result.stdout).strip()
+        if "Usage:" in error_text:
+            logger.error("scan_keys 版本过旧，请重新运行 install.sh 重新编译")
+            return []
+        if error_text:
+            logger.error(error_text.splitlines()[-1])
+        return []
+
+    keys = []
+    for line in result.stdout.splitlines():
+        if not line.startswith("KEY:"):
+            continue
+        key = line[4:].strip()
+        if re.fullmatch(r"[0-9A-Fa-f]{96}", key) and key not in keys:
+            keys.append(key)
+    return keys
 
 
 def match_all_keys(keys: list) -> dict:
@@ -198,7 +318,7 @@ def match_all_keys(keys: list) -> dict:
     lock = threading.Lock()
     matched_groups: set = set()
 
-    def try_match(db_path: str) -> tuple | None:
+    def try_match(db_path: str):
         rel = os.path.relpath(db_path, db_base)
         # 同类 DB 命中一个密钥后跳过
         group = re.sub(r'_\d+\.db$', '', rel)
@@ -231,9 +351,7 @@ def ensure_keys() -> dict:
         return {}
     cache = load_keys_cache()
     if cache:
-        test_db = "session/session.db"
-        test_path = os.path.join(db_base, test_db)
-        if test_db in cache and validate_key(test_path, cache[test_db]):
+        if _validate_cache(cache, db_base):
             return cache
         logger.info("缓存密钥已失效，正在重新提取...")
     else:
@@ -250,3 +368,44 @@ def ensure_keys() -> dict:
 
 def get_key(cache: dict, db_rel: str) -> str:
     return cache.get(db_rel, "")
+
+
+def _get_cache_validation_targets(cache: dict) -> list:
+    targets = []
+    for rel in ("session/session.db", "contact/contact.db"):
+        if rel in cache:
+            targets.append(rel)
+
+    message_rels = sorted(
+        rel for rel in cache
+        if re.match(r"^message/message_\d+\.db$", rel)
+    )
+    targets.extend(message_rels)
+    return targets
+
+
+def _validate_cache(cache: dict, db_base: str) -> bool:
+    targets = _get_cache_validation_targets(cache)
+    if not targets:
+        return False
+
+    def check(rel: str):
+        db_path = os.path.join(db_base, rel)
+        key = cache.get(rel, "")
+        if not key or not os.path.exists(db_path):
+            return rel, False
+        return rel, validate_key(db_path, key)
+
+    invalid = []
+    worker_count = min(6, len(targets)) or 1
+    with ThreadPoolExecutor(max_workers=worker_count) as executor:
+        for rel, is_valid in executor.map(check, targets):
+            if not is_valid:
+                invalid.append(rel)
+
+    if invalid:
+        sample = ", ".join(invalid[:3])
+        suffix = "..." if len(invalid) > 3 else ""
+        logger.warning(f"缓存密钥校验失败: {sample}{suffix}")
+        return False
+    return True
